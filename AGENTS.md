@@ -5,7 +5,8 @@ Vanilla JS Pac-Man (HTML/CSS/JS, no build system, no dependencies, no package.js
 ## Spec workflow
 
 - Skills live in `.agents/skills/` (`spec` = `/spec`, `spec-impl` = `/spec-impl`) and are pinned in `skills-lock.json` (source: `Klerith/fernando-skills`); do not hand-edit them without updating the lock.
-- Specs belong in `specs/NN-slug.md` (folder does not exist yet; start at `01-`). Optional config: `specs/.spec-config.yml` (`AutoCreateBranch` defaults `true`, `AutoCommitSteps` defaults `false`).
+- Both skills have `disable-model-invocation: true`: run their workflows only when the user explicitly invokes `/spec` or `/spec-impl`.
+- Specs belong in `specs/NN-slug.md` (no `specs/` folder exists yet; `/spec` creates it starting at `01-`). Optional config `/spec` seeds if missing: `specs/.spec-config.yml` (`AutoCreateBranch` defaults `true`, `AutoCommitSteps` defaults `false`).
 - `/spec` only writes the spec and leaves state `Draft`; never implement a Draft/In review/Implemented spec, and never mark a spec `Approved` on the user's behalf.
 - Specs, UI text, and code comments are in Spanish; match existing wording/state terms if specs appear.
 
