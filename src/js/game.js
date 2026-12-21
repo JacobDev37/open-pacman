@@ -12,6 +12,7 @@ const OPPOSITE = { left: 'right', right: 'left', up: 'down', down: 'up' };
 
 const PACMAN_SPEED = 0.125; // 1/8 celda/frame -> alinea cada 8 frames
 const GHOST_SPEED = 0.1;    // 1/10 celda/frame
+const GHOST_DIR_ORDER = [ 'up', 'left', 'down', 'right' ];
 
 // Crea una partida nueva. Copia MAZE (pristino) a game.grid para poder comer
 // dots sin destruir el original, y reiniciar.
@@ -80,6 +81,144 @@ function wrapTunnel( a, width ) {
   }
 }
 
+function isGhostWalkable( grid, x, y ) {
+  return y >= 0 && y < grid.length &&
+    x >= 0 && x < grid[ 0 ].length &&
+    grid[ y ][ x ] !== 1;
+}
+
+function wrapCellX( x, y, width ) {
+  if ( y === TUNNEL_ROW ) {
+    if ( x < 0 ) x += width;
+    else if ( x >= width ) x -= width;
+  }
+  return x;
+}
+
+function stepCell( x, y, dir, width ) {
+  const d = DIRS[ dir ];
+  const nx = x + d.x;
+  const ny = y + d.y;
+  return { x: wrapCellX( nx, ny, width ), y: ny };
+}
+
+function ghostCell( g ) {
+  const width = MAZE[ 0 ].length;
+  const y = Math.round( g.y );
+  return { x: wrapCellX( Math.round( g.x ), y, width ), y };
+}
+
+function pacmanCell( game ) {
+  const p = game.pacman;
+  const width = game.grid[ 0 ].length;
+  const y = Math.round( p.y );
+  return { x: wrapCellX( Math.round( p.x ), y, width ), y };
+}
+
+function projectedCell( cell, dir, n ) {
+  const d = DIRS[ dir ] || { x: 0, y: 0 };
+  return { x: cell.x + d.x * n, y: cell.y + d.y * n };
+}
+
+function nearestWalkable( grid, point ) {
+  let best = null;
+  let bestDist = Infinity;
+  for ( let y = 0; y < grid.length; y++ ) {
+    for ( let x = 0; x < grid[ 0 ].length; x++ ) {
+      if ( !isGhostWalkable( grid, x, y ) ) continue;
+      const dist = Math.abs( x - point.x ) + Math.abs( y - point.y );
+      if ( dist < bestDist ) {
+        bestDist = dist;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
+}
+
+function targetOrNearest( grid, point ) {
+  if ( isGhostWalkable( grid, point.x, point.y ) ) return { x: point.x, y: point.y };
+  return nearestWalkable( grid, point );
+}
+
+function bfsDistances( grid, target ) {
+  const width = grid[ 0 ].length;
+  const dist = Array.from( { length: grid.length }, () => new Array( width ).fill( Infinity ) );
+  if ( !target || !isGhostWalkable( grid, target.x, target.y ) ) return dist;
+
+  const queue = [ { x: target.x, y: target.y } ];
+  dist[ target.y ][ target.x ] = 0;
+  for ( let head = 0; head < queue.length; head++ ) {
+    const cell = queue[ head ];
+    for ( const dir of GHOST_DIR_ORDER ) {
+      if ( !canMove( grid, cell.x, cell.y, dir, 'ghost' ) ) continue;
+      const next = stepCell( cell.x, cell.y, dir, width );
+      if ( !isGhostWalkable( grid, next.x, next.y ) ) continue;
+      if ( dist[ next.y ][ next.x ] !== Infinity ) continue;
+      dist[ next.y ][ next.x ] = dist[ cell.y ][ cell.x ] + 1;
+      queue.push( next );
+    }
+  }
+  return dist;
+}
+
+function ghostTarget( game, g ) {
+  const grid = game.grid;
+  const pCell = pacmanCell( game );
+  const pDir = game.pacman.dir;
+
+  if ( g.kind === 'aggressive' ) {
+    return targetOrNearest( grid, projectedCell( pCell, pDir, 2 ) );
+  }
+
+  if ( g.kind === 'ambusher' ) {
+    return targetOrNearest( grid, projectedCell( pCell, pDir, 4 ) );
+  }
+
+  if ( g.kind === 'flanker' ) {
+    const red = game.ghosts.find( ( ghost ) => ghost.kind === 'aggressive' );
+    const redCell = ghostCell( red );
+    const ahead = projectedCell( pCell, pDir, 2 );
+    const raw = {
+      x: 2 * ahead.x - redCell.x,
+      y: 2 * ahead.y - redCell.y,
+    };
+    return targetOrNearest( grid, raw );
+  }
+
+  if ( g.kind === 'shy' ) {
+    const dist = bfsDistances( grid, pCell );
+    const own = ghostCell( g );
+    if ( dist[ own.y ][ own.x ] > 8 ) return pCell;
+    return { x: 1, y: 29 };
+  }
+
+  return pCell;
+}
+
+function chooseGhostDir( game, g, target ) {
+  const grid = game.grid;
+  const width = grid[ 0 ].length;
+  const options = GHOST_DIR_ORDER.filter(
+    ( dir ) => dir !== OPPOSITE[ g.dir ] && canMove( grid, g.x, g.y, dir, 'ghost' )
+  );
+  // Sin salida (callejon): permitir el giro de 180.
+  if ( !options.length ) return OPPOSITE[ g.dir ];
+
+  const dist = bfsDistances( grid, target );
+  let best = options[ 0 ];
+  let bestDist = Infinity;
+  for ( const dir of options ) {
+    const next = stepCell( g.x, g.y, dir, width );
+    const d = dist[ next.y ][ next.x ];
+    if ( d < bestDist ) {
+      bestDist = d;
+      best = dir;
+    }
+  }
+  return best;
+}
+
 function movePacman( game ) {
   const p = game.pacman;
   const grid = game.grid;
@@ -111,34 +250,8 @@ function movePacman( game ) {
 }
 
 function decideGhost( game, g ) {
-  const grid = game.grid;
-  const p = game.pacman;
-
-  const options = Object.keys( DIRS ).filter(
-    ( dir ) => dir !== OPPOSITE[ g.dir ] && canMove( grid, g.x, g.y, dir, 'ghost' )
-  );
-  // Sin salida (callejon): permitir el giro de 180.
-  const choices = options.length ? options : [ '' + OPPOSITE[ g.dir ] ];
-
-  if ( g.kind === 'hunter' ) {
-    const px = Math.round( p.x );
-    const py = Math.round( p.y );
-    let best = choices[ 0 ];
-    let bestDist = Infinity;
-    for ( const dir of choices ) {
-      const d = DIRS[ dir ];
-      const nx = g.x + d.x;
-      const ny = g.y + d.y;
-      const dist = Math.abs( nx - px ) + Math.abs( ny - py );
-      if ( dist < bestDist ) {
-        bestDist = dist;
-        best = dir;
-      }
-    }
-    g.dir = best;
-  } else {
-    g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
-  }
+  const target = ghostTarget( game, g );
+  g.dir = chooseGhostDir( game, g, target );
 }
 
 function moveGhost( game, g ) {
